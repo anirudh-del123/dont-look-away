@@ -1,0 +1,1186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Don't Look Away — 3D Survival Maze</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #050507;
+      font-family: 'Inter', sans-serif;
+      color: #f3f4f6;
+    }
+    .font-horror { font-family: 'Cinzel', serif; }
+
+    /* Atmospheric vignette & static overlay */
+    #vignette {
+      pointer-events: none;
+      position: fixed;
+      inset: 0;
+      background: radial-gradient(circle at center, transparent 42%, rgba(0, 0, 0, 0.78) 100%);
+      z-index: 5;
+      transition: background 0.15s ease;
+    }
+    #danger-overlay {
+      pointer-events: none;
+      position: fixed;
+      inset: 0;
+      opacity: 0;
+      background: radial-gradient(circle at center, transparent 25%, rgba(185, 28, 28, 0.55) 100%);
+      z-index: 6;
+      transition: opacity 0.12s ease;
+    }
+    #freeze-flash {
+      pointer-events: none;
+      position: fixed;
+      inset: 0;
+      opacity: 0;
+      box-shadow: inset 0 0 90px rgba(248, 250, 252, 0.25);
+      z-index: 7;
+      transition: opacity 0.15s ease;
+    }
+
+    /* Crosshair */
+    #crosshair {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      width: 6px;
+      height: 6px;
+      transform: translate(-50%, -50%);
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.55);
+      box-shadow: 0 0 6px rgba(255, 255, 255, 0.5);
+      pointer-events: none;
+      z-index: 10;
+      transition: transform 0.12s ease, background 0.12s ease;
+    }
+    #crosshair.locked-eye {
+      transform: translate(-50%, -50%) scale(1.8);
+      background: #ef4444;
+      box-shadow: 0 0 12px rgba(239, 68, 68, 0.9);
+    }
+
+    /* Subtle pulse for eye icon */
+    @keyframes eyePulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.08); opacity: 0.8; }
+    }
+    .eye-active {
+      animation: eyePulse 0.8s infinite ease-in-out;
+    }
+
+    #game-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <!-- 3D Viewport -->
+  <canvas id="game-canvas"></canvas>
+
+  <!-- Screen Effects -->
+  <div id="vignette"></div>
+  <div id="danger-overlay"></div>
+  <div id="freeze-flash"></div>
+  <div id="crosshair"></div>
+
+  <!-- Active HUD -->
+  <div id="hud" class="hidden fixed inset-0 pointer-events-none z-20 p-4 sm:p-6 flex flex-col justify-between">
+    <!-- Top Row: Score + Eye Status | Minimap -->
+    <div class="flex items-start justify-between gap-4">
+      <div class="flex flex-col gap-2.5">
+        <!-- Score -->
+        <div class="bg-black/60 backdrop-blur-md border border-white/15 rounded-xl px-4 py-2.5 flex items-center gap-3 shadow-lg">
+          <svg class="w-5 h-5 text-amber-400 drop-shadow-[0_0_8px_rgba(251,191,36,0.7)]" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 2l2.92 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.08-1.01L12 2z"/>
+          </svg>
+          <div>
+            <div class="text-[10px] uppercase tracking-[0.2em] text-zinc-400 font-semibold leading-none">Stars</div>
+            <div id="score-val" class="text-2xl font-bold text-white leading-tight">0</div>
+          </div>
+        </div>
+
+        <!-- Eye / Freeze Indicator -->
+        <div id="eye-status" class="bg-black/60 backdrop-blur-md border border-white/15 rounded-xl px-3.5 py-2 flex items-center gap-2.5 transition-colors duration-150">
+          <svg id="eye-icon" class="w-5 h-5 text-zinc-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+          <span id="eye-label" class="text-xs font-semibold uppercase tracking-widest text-zinc-300">Unseen</span>
+        </div>
+
+        <!-- Mute Button -->
+        <button id="mute-btn" class="pointer-events-auto w-fit bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/15 rounded-lg px-3 py-1.5 text-xs font-medium text-zinc-300 hover:text-white flex items-center gap-2 transition">
+          <svg id="sound-on-icon" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+          </svg>
+          <svg id="sound-off-icon" class="w-4 h-4 hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+            <line x1="23" y1="9" x2="17" y2="15"/>
+            <line x1="17" y1="9" x2="23" y2="15"/>
+          </svg>
+          <span id="mute-label">Audio On</span>
+        </button>
+      </div>
+
+      <!-- Minimap -->
+      <div class="flex flex-col items-end gap-1.5">
+        <div class="bg-black/75 backdrop-blur-md border border-white/20 rounded-xl p-2 shadow-2xl">
+          <canvas id="minimap" width="160" height="160" class="rounded-lg block w-32 h-32 sm:w-40 sm:h-40"></canvas>
+        </div>
+        <div class="text-[10px] uppercase tracking-[0.18em] text-zinc-400 bg-black/50 px-2 py-0.5 rounded">
+          <span class="text-emerald-400">●</span> You &nbsp; <span class="text-amber-400">★</span> Star
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Row: Stamina & Controls hint -->
+    <div class="flex items-end justify-between gap-4">
+      <div class="bg-black/60 backdrop-blur-md border border-white/15 rounded-xl px-4 py-2.5 w-48 sm:w-56">
+        <div class="flex justify-between text-[10px] uppercase tracking-[0.18em] text-zinc-400 mb-1.5">
+          <span>Stamina</span>
+          <span id="sprint-label">Shift</span>
+        </div>
+        <div class="w-full h-2 bg-zinc-800 rounded-full overflow-hidden">
+          <div id="stamina-bar" class="h-full bg-gradient-to-r from-zinc-200 to-white rounded-full transition-all duration-75" style="width: 100%"></div>
+        </div>
+      </div>
+
+      <div class="hidden sm:block text-[11px] text-zinc-400 bg-black/50 backdrop-blur-sm border border-white/10 rounded-lg px-3 py-1.5 tracking-wide">
+        <span class="text-zinc-200 font-semibold">WASD</span> Move &nbsp;•&nbsp;
+        <span class="text-zinc-200 font-semibold">Mouse / Q E</span> Look &nbsp;•&nbsp;
+        <span class="text-zinc-200 font-semibold">Shift</span> Sprint
+      </div>
+    </div>
+  </div>
+
+  <!-- Start Screen -->
+  <div id="start-screen" class="fixed inset-0 z-30 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4">
+    <div class="max-w-lg w-full bg-zinc-950/95 border border-white/15 rounded-2xl p-6 sm:p-8 text-center shadow-[0_0_80px_rgba(0,0,0,0.9)]">
+      <div class="inline-flex items-center gap-2 text-red-500 text-xs uppercase tracking-[0.28em] font-semibold mb-3">
+        <span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
+        There Is No Exit
+      </div>
+      <h1 class="font-horror text-4xl sm:text-5xl font-extrabold tracking-wider text-white mb-2">
+        Don't Look Away
+      </h1>
+      <p class="text-zinc-400 text-sm sm:text-base mb-6 leading-relaxed">
+        Collect Stars. <span class="text-zinc-200 font-semibold">Don't blink. Don't look away.</span><br />
+        Something hunts you in the dark — it can only move when you aren't looking at it.
+      </p>
+
+      <div class="grid grid-cols-3 gap-2.5 text-left mb-7 text-xs">
+        <div class="bg-white/5 border border-white/10 rounded-xl p-3">
+          <div class="text-amber-400 font-semibold mb-1">★ Collect</div>
+          <div class="text-zinc-400">Follow your minimap to grab glowing stars.</div>
+        </div>
+        <div class="bg-white/5 border border-white/10 rounded-xl p-3">
+          <div class="text-red-400 font-semibold mb-1">👁 Freeze</div>
+          <div class="text-zinc-400">Keep it in your line of sight to stop it.</div>
+        </div>
+        <div class="bg-white/5 border border-white/10 rounded-xl p-3">
+          <div class="text-zinc-200 font-semibold mb-1">🏃 Survive</div>
+          <div class="text-zinc-400">It speeds up with every star you claim.</div>
+        </div>
+      </div>
+
+      <button id="start-btn" class="w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-red-700 to-red-600 hover:from-red-600 hover:to-red-500 active:scale-[0.98] text-white font-bold text-base uppercase tracking-[0.2em] shadow-[0_0_25px_rgba(220,38,38,0.45)] transition cursor-pointer">
+        Click to Play
+      </button>
+      <div class="mt-4 text-[11px] text-zinc-500">
+        WASD / Arrows to move • Mouse to look (Q/E fallback) • Shift to sprint
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Over Screen -->
+  <div id="gameover-screen" class="hidden fixed inset-0 z-40 flex items-center justify-center bg-black/90 backdrop-blur-md p-4">
+    <div class="max-w-md w-full bg-zinc-950 border border-red-900/60 rounded-2xl p-8 text-center shadow-[0_0_80px_rgba(153,27,27,0.4)]">
+      <div class="text-red-500 text-xs uppercase tracking-[0.3em] font-bold mb-2">You Looked Away</div>
+      <h2 class="font-horror text-4xl font-extrabold text-white mb-5">Caught</h2>
+      <div class="bg-white/5 border border-white/10 rounded-xl py-4 px-6 mb-6 inline-block min-w-[160px]">
+        <div class="text-[10px] uppercase tracking-[0.22em] text-zinc-400">Final Score</div>
+        <div id="final-score" class="text-4xl font-bold text-amber-400 mt-1">0</div>
+      </div>
+      <button id="restart-btn" class="w-full py-3.5 px-6 rounded-xl bg-white hover:bg-zinc-200 active:scale-[0.98] text-black font-bold text-sm uppercase tracking-[0.2em] transition cursor-pointer">
+        Try Again
+      </button>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      // ============================================================
+      // CONFIGURATION
+      // ============================================================
+      const GRID_SIZE = 15; // Odd number for clean maze generation
+      const CELL_SIZE = 4.0;
+      const WALL_HEIGHT = 4.0;
+      const PLAYER_HEIGHT = 1.65;
+      const PLAYER_RADIUS = 0.55;
+      const WALK_SPEED = 4.6;
+      const SPRINT_SPEED = 7.4;
+      const TURN_SPEED_KEYS = 2.1; // rad/s for Q/E fallback
+
+      // ============================================================
+      // DOM ELEMENTS
+      // ============================================================
+      const canvas = document.getElementById('game-canvas');
+      const minimapCanvas = document.getElementById('minimap');
+      const minimapCtx = minimapCanvas.getContext('2d');
+      const startScreen = document.getElementById('start-screen');
+      const gameoverScreen = document.getElementById('gameover-screen');
+      const hud = document.getElementById('hud');
+      const startBtn = document.getElementById('start-btn');
+      const restartBtn = document.getElementById('restart-btn');
+      const scoreEl = document.getElementById('score-val');
+      const finalScoreEl = document.getElementById('final-score');
+      const eyeStatusEl = document.getElementById('eye-status');
+      const eyeIconEl = document.getElementById('eye-icon');
+      const eyeLabelEl = document.getElementById('eye-label');
+      const crosshairEl = document.getElementById('crosshair');
+      const staminaBarEl = document.getElementById('stamina-bar');
+      const dangerOverlayEl = document.getElementById('danger-overlay');
+      const freezeFlashEl = document.getElementById('freeze-flash');
+      const muteBtn = document.getElementById('mute-btn');
+      const soundOnIcon = document.getElementById('sound-on-icon');
+      const soundOffIcon = document.getElementById('sound-off-icon');
+      const muteLabel = document.getElementById('mute-label');
+
+      // ============================================================
+      // AUDIO ENGINE (Web Audio API - no external files)
+      // ============================================================
+      let audioCtx = null;
+      let isMuted = false;
+      let droneGain = null;
+      let freezeGain = null;
+      let masterGain = null;
+
+      function initAudio() {
+        if (audioCtx) {
+          if (audioCtx.state === 'suspended') audioCtx.resume();
+          return;
+        }
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContext) return;
+        audioCtx = new AudioContext();
+
+        masterGain = audioCtx.createGain();
+        masterGain.gain.value = isMuted ? 0 : 0.7;
+        masterGain.connect(audioCtx.destination);
+
+        // Ambient eerie low drone
+        const droneOsc1 = audioCtx.createOscillator();
+        const droneOsc2 = audioCtx.createOscillator();
+        const droneFilter = audioCtx.createBiquadFilter();
+        droneGain = audioCtx.createGain();
+
+        droneOsc1.type = 'sawtooth';
+        droneOsc1.frequency.value = 46;
+        droneOsc2.type = 'sine';
+        droneOsc2.frequency.value = 51.5;
+
+        droneFilter.type = 'lowpass';
+        droneFilter.frequency.value = 140;
+
+        droneGain.gain.value = 0.08;
+
+        droneOsc1.connect(droneFilter);
+        droneOsc2.connect(droneFilter);
+        droneFilter.connect(droneGain);
+        droneGain.connect(masterGain);
+
+        droneOsc1.start();
+        droneOsc2.start();
+
+        // Subtle high tension hum when monster is frozen
+        const freezeOsc = audioCtx.createOscillator();
+        freezeGain = audioCtx.createGain();
+        freezeOsc.type = 'triangle';
+        freezeOsc.frequency.value = 310;
+        freezeGain.gain.value = 0;
+        freezeOsc.connect(freezeGain);
+        freezeGain.connect(masterGain);
+        freezeOsc.start();
+      }
+
+      function setMuted(muted) {
+        isMuted = muted;
+        if (masterGain && audioCtx) {
+          masterGain.gain.setTargetAtTime(isMuted ? 0 : 0.7, audioCtx.currentTime, 0.05);
+        }
+        soundOnIcon.classList.toggle('hidden', isMuted);
+        soundOffIcon.classList.toggle('hidden', !isMuted);
+        muteLabel.textContent = isMuted ? 'Muted' : 'Audio On';
+      }
+
+      muteBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setMuted(!isMuted);
+      });
+
+      function playFootstep(sprinting) {
+        if (!audioCtx || isMuted) return;
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(sprinting ? 95 : 75, now);
+        osc.frequency.exponentialRampToValueAtTime(30, now + 0.08);
+        gain.gain.setValueAtTime(sprinting ? 0.14 : 0.08, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+        osc.connect(gain);
+        gain.connect(masterGain);
+        osc.start(now);
+        osc.stop(now + 0.1);
+      }
+
+      function playStoneScrape(dist) {
+        if (!audioCtx || isMuted) return;
+        const vol = Math.max(0.02, Math.min(0.28, (1 - dist / 28) * 0.28));
+        if (vol <= 0.02) return;
+        const now = audioCtx.currentTime;
+        const bufferSize = audioCtx.sampleRate * 0.18;
+        const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
+        }
+        const noise = audioCtx.createBufferSource();
+        noise.buffer = buffer;
+
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(240 + Math.random() * 140, now);
+        filter.Q.value = 3.5;
+
+        const gain = audioCtx.createGain();
+        gain.gain.setValueAtTime(vol, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(masterGain);
+        noise.start(now);
+      }
+
+      function playHeartbeat(intensity) {
+        if (!audioCtx || isMuted) return;
+        const now = audioCtx.currentTime;
+        [0, 0.16].forEach((offset, idx) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(idx === 0 ? 58 : 48, now + offset);
+          osc.frequency.exponentialRampToValueAtTime(26, now + offset + 0.12);
+          gain.gain.setValueAtTime(intensity * (idx === 0 ? 0.25 : 0.17), now + offset);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.14);
+          osc.connect(gain);
+          gain.connect(masterGain);
+          osc.start(now + offset);
+          osc.stop(now + offset + 0.15);
+        });
+      }
+
+      function playStarCollect() {
+        if (!audioCtx || isMuted) return;
+        const now = audioCtx.currentTime;
+        const notes = [523.25, 659.25, 783.99, 1046.5];
+        notes.forEach((freq, i) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + i * 0.055);
+          gain.gain.setValueAtTime(0.001, now + i * 0.055);
+          gain.gain.linearRampToValueAtTime(0.14, now + i * 0.055 + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.055 + 0.45);
+          osc.connect(gain);
+          gain.connect(masterGain);
+          osc.start(now + i * 0.055);
+          osc.stop(now + i * 0.055 + 0.5);
+        });
+      }
+
+      function playJumpscare() {
+        if (!audioCtx || isMuted) return;
+        const now = audioCtx.currentTime;
+        // Loud dissonant sting
+        [110, 147, 233, 622, 880].forEach((freq) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(freq, now);
+          osc.frequency.exponentialRampToValueAtTime(freq * 0.55, now + 0.75);
+          gain.gain.setValueAtTime(0.16, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.8);
+          osc.connect(gain);
+          gain.connect(masterGain);
+          osc.start(now);
+          osc.stop(now + 0.82);
+        });
+      }
+
+      // ============================================================
+      // PROCEDURAL TEXTURES
+      // ============================================================
+      function createWallTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 256;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#33363b';
+        ctx.fillRect(0, 0, 256, 256);
+
+        // Subtle noise / concrete grime
+        for (let i = 0; i < 4500; i++) {
+          const v = 35 + Math.floor(Math.random() * 40);
+          ctx.fillStyle = `rgb(${v},${v + 2},${v + 4})`;
+          ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+        }
+
+        // Brick courses
+        ctx.strokeStyle = 'rgba(12, 12, 15, 0.75)';
+        ctx.lineWidth = 3;
+        const rows = 8;
+        const rowH = 256 / rows;
+        for (let r = 0; r < rows; r++) {
+          const y = r * rowH;
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(256, y);
+          ctx.stroke();
+
+          const offset = (r % 2) * 32;
+          for (let x = offset; x < 256; x += 64) {
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(x, y + rowH);
+            ctx.stroke();
+          }
+        }
+
+        // Damp bottom gradient
+        const grad = ctx.createLinearGradient(0, 160, 0, 256);
+        grad.addColorStop(0, 'rgba(0,0,0,0)');
+        grad.addColorStop(1, 'rgba(0,0,0,0.45)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 160, 256, 96);
+
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        return tex;
+      }
+
+      function createFloorTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 256;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#1d1f24';
+        ctx.fillRect(0, 0, 256, 256);
+
+        for (let i = 0; i < 3000; i++) {
+          const v = 22 + Math.floor(Math.random() * 26);
+          ctx.fillStyle = `rgb(${v},${v},${v + 3})`;
+          ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+        }
+
+        ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(0, 0, 128, 128);
+        ctx.strokeRect(128, 0, 128, 128);
+        ctx.strokeRect(0, 128, 128, 128);
+        ctx.strokeRect(128, 128, 128, 128);
+
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(GRID_SIZE, GRID_SIZE);
+        return tex;
+      }
+
+      // ============================================================
+      // MAZE GENERATION (Recursive Backtracker + Loops)
+      // ============================================================
+      let grid = [];
+      let walkableCells = [];
+
+      function generateMaze() {
+        grid = Array.from({ length: GRID_SIZE }, () => Array(GRID_SIZE).fill(1));
+
+        function carve(cx, cz) {
+          grid[cz][cx] = 0;
+          const dirs = [
+            [0, -2], [2, 0], [0, 2], [-2, 0]
+          ].sort(() => Math.random() - 0.5);
+
+          for (const [dx, dz] of dirs) {
+            const nx = cx + dx;
+            const nz = cz + dz;
+            if (nx > 0 && nx < GRID_SIZE - 1 && nz > 0 && nz < GRID_SIZE - 1 && grid[nz][nx] === 1) {
+              grid[cz + dz / 2][cx + dx / 2] = 0;
+              carve(nx, nz);
+            }
+          }
+        }
+
+        carve(1, 1);
+
+        // Open ~16% of interior walls to create loops / escape routes
+        for (let z = 1; z < GRID_SIZE - 1; z++) {
+          for (let x = 1; x < GRID_SIZE - 1; x++) {
+            if (grid[z][x] === 1) {
+              const horiz = grid[z][x - 1] === 0 && grid[z][x + 1] === 0;
+              const vert = grid[z - 1][x] === 0 && grid[z + 1][x] === 0;
+              if ((horiz || vert) && Math.random() < 0.22) {
+                grid[z][x] = 0;
+              }
+            }
+          }
+        }
+
+        walkableCells = [];
+        for (let z = 0; z < GRID_SIZE; z++) {
+          for (let x = 0; x < GRID_SIZE; x++) {
+            if (grid[z][x] === 0) walkableCells.push({ x, z });
+          }
+        }
+      }
+
+      function gridToWorld(gx, gz) {
+        return {
+          x: (gx - GRID_SIZE / 2 + 0.5) * CELL_SIZE,
+          z: (gz - GRID_SIZE / 2 + 0.5) * CELL_SIZE
+        };
+      }
+
+      function worldToGrid(wx, wz) {
+        return {
+          x: Math.floor(wx / CELL_SIZE + GRID_SIZE / 2),
+          z: Math.floor(wz / CELL_SIZE + GRID_SIZE / 2)
+        };
+      }
+
+      function isWallAtGrid(gx, gz) {
+        if (gx < 0 || gx >= GRID_SIZE || gz < 0 || gz >= GRID_SIZE) return true;
+        return grid[gz][gx] === 1;
+      }
+
+      // BFS Pathfinding for the monster
+      function findNextCellBFS(startGx, startGz, targetGx, targetGz) {
+        if (startGx === targetGx && startGz === targetGz) return { x: targetGx, z: targetGz };
+        const queue = [{ x: startGx, z: startGz }];
+        const visited = new Set([`${startGx},${startGz}`]);
+        const parent = new Map();
+        const dirs = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+
+        while (queue.length > 0) {
+          const cur = queue.shift();
+          if (cur.x === targetGx && cur.z === targetGz) {
+            let step = `${cur.x},${cur.z}`;
+            let prev = parent.get(step);
+            while (prev && prev !== `${startGx},${startGz}`) {
+              step = prev;
+              prev = parent.get(step);
+            }
+            const [sx, sz] = step.split(',').map(Number);
+            return { x: sx, z: sz };
+          }
+
+          for (const [dx, dz] of dirs) {
+            const nx = cur.x + dx;
+            const nz = cur.z + dz;
+            const key = `${nx},${nz}`;
+            if (!isWallAtGrid(nx, nz) && !visited.has(key)) {
+              visited.add(key);
+              parent.set(key, `${cur.x},${cur.z}`);
+              queue.push({ x: nx, z: nz });
+            }
+          }
+        }
+        return { x: startGx, z: startGz };
+      }
+
+      // ============================================================
+      // THREE.JS SETUP
+      // ============================================================
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.shadowMap.enabled = false;
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x050507);
+      scene.fog = new THREE.FogExp2(0x050507, 0.088);
+
+      const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 80);
+
+      // Lights
+      const ambientLight = new THREE.AmbientLight(0x282b36, 0.85);
+      scene.add(ambientLight);
+
+      // Player flashlight (SpotLight + faint local fill)
+      const flashlight = new THREE.SpotLight(0xfff5e0, 2.4, 24, Math.PI / 4.8, 0.55, 1.2);
+      flashlight.position.set(0, 0, 0);
+      flashlight.target.position.set(0, -0.1, -1);
+      camera.add(flashlight);
+      camera.add(flashlight.target);
+
+      const localFill = new THREE.PointLight(0x9aa4c2, 0.55, 7);
+      camera.add(localFill);
+      scene.add(camera);
+
+      // Groups
+      const mazeGroup = new THREE.Group();
+      scene.add(mazeGroup);
+      let wallMeshes = [];
+
+      const wallTex = createWallTexture();
+      const floorTex = createFloorTexture();
+      const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.92, metalness: 0.05 });
+      const floorMat = new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.95, metalness: 0.08 });
+      const ceilMat = new THREE.MeshStandardMaterial({ color: 0x111216, roughness: 1.0 });
+
+      function buildMazeGeometry() {
+        while (mazeGroup.children.length > 0) {
+          mazeGroup.remove(mazeGroup.children[0]);
+        }
+        wallMeshes = [];
+
+        const totalSize = GRID_SIZE * CELL_SIZE;
+
+        // Floor
+        const floor = new THREE.Mesh(new THREE.PlaneGeometry(totalSize, totalSize), floorMat);
+        floor.rotation.x = -Math.PI / 2;
+        mazeGroup.add(floor);
+
+        // Ceiling
+        const ceil = new THREE.Mesh(new THREE.PlaneGeometry(totalSize, totalSize), ceilMat);
+        ceil.rotation.x = Math.PI / 2;
+        ceil.position.y = WALL_HEIGHT;
+        mazeGroup.add(ceil);
+
+        // Walls
+        const wallGeo = new THREE.BoxGeometry(CELL_SIZE, WALL_HEIGHT, CELL_SIZE);
+        for (let z = 0; z < GRID_SIZE; z++) {
+          for (let x = 0; x < GRID_SIZE; x++) {
+            if (grid[z][x] === 1) {
+              const pos = gridToWorld(x, z);
+              const mesh = new THREE.Mesh(wallGeo, wallMat);
+              mesh.position.set(pos.x, WALL_HEIGHT / 2, pos.z);
+              mazeGroup.add(mesh);
+              wallMeshes.push(mesh);
+            }
+          }
+        }
+      }
+
+      // ============================================================
+      // THE WEEPING-ANGEL MONSTER
+      // ============================================================
+      const monsterGroup = new THREE.Group();
+      const stoneMat = new THREE.MeshStandardMaterial({ color: 0x45484f, roughness: 0.95, metalness: 0.05 });
+      const darkStoneMat = new THREE.MeshStandardMaterial({ color: 0x202226, roughness: 0.95 });
+      const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff2222 });
+
+      // Draped body
+      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.58, 2.2, 8), stoneMat);
+      torso.position.y = 1.1;
+      monsterGroup.add(torso);
+
+      // Shoulders
+      const shoulders = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.35, 0.48), stoneMat);
+      shoulders.position.y = 2.15;
+      monsterGroup.add(shoulders);
+
+      // Head
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 12), stoneMat);
+      head.scale.set(0.85, 1.12, 0.9);
+      head.position.set(0, 2.68, 0.05);
+      monsterGroup.add(head);
+
+      // Glowing Eyes
+      const leftEye = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), eyeMat);
+      leftEye.position.set(-0.11, 2.71, 0.31);
+      monsterGroup.add(leftEye);
+      const rightEye = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), eyeMat);
+      rightEye.position.set(0.11, 2.71, 0.31);
+      monsterGroup.add(rightEye);
+
+      // Faint red eye glow
+      const eyeGlow = new THREE.PointLight(0xff1a1a, 0.85, 4.5);
+      eyeGlow.position.set(0, 2.7, 0.55);
+      monsterGroup.add(eyeGlow);
+
+      // Reaching Arms
+      const armGeo = new THREE.CylinderGeometry(0.08, 0.11, 1.35, 6);
+      const leftArm = new THREE.Mesh(armGeo, darkStoneMat);
+      leftArm.position.set(-0.48, 2.0, 0.48);
+      leftArm.rotation.x = Math.PI / 2.2;
+      leftArm.rotation.z = -0.18;
+      monsterGroup.add(leftArm);
+
+      const rightArm = new THREE.Mesh(armGeo, darkStoneMat);
+      rightArm.position.set(0.48, 2.0, 0.48);
+      rightArm.rotation.x = Math.PI / 2.2;
+      rightArm.rotation.z = 0.18;
+      monsterGroup.add(rightArm);
+
+      scene.add(monsterGroup);
+
+      // ============================================================
+      // COLLECTIBLE STAR
+      // ============================================================
+      const starGroup = new THREE.Group();
+      const starMat = new THREE.MeshStandardMaterial({
+        color: 0xffd54f,
+        emissive: 0xffb300,
+        emissiveIntensity: 1.4,
+        roughness: 0.2,
+        metalness: 0.8
+      });
+      const starCore1 = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), starMat);
+      const starCore2 = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), starMat);
+      starCore2.rotation.y = Math.PI / 4;
+      starCore2.rotation.z = Math.PI / 4;
+      starGroup.add(starCore1, starCore2);
+
+      const starLight = new THREE.PointLight(0xffca28, 1.6, 8);
+      starGroup.add(starLight);
+      scene.add(starGroup);
+
+      // ============================================================
+      // GAME STATE
+      // ============================================================
+      let gameState = 'start'; // 'start' | 'playing' | 'gameover'
+      let score = 0;
+      let stamina = 100;
+      let yaw = 0;
+      let pitch = 0;
+      let playerPos = new THREE.Vector3();
+      let monsterPos = new THREE.Vector3();
+      let starGrid = { x: 1, z: 1 };
+      let isMonsterSeen = false;
+      let lastPathTime = 0;
+      let monsterTargetCell = null;
+      let bobTimer = 0;
+      let stepTimer = 0;
+      let scrapeTimer = 0;
+      let heartbeatTimer = 0;
+
+      const keys = {};
+      const raycaster = new THREE.Raycaster();
+      const camDir = new THREE.Vector3();
+      const toMonster = new THREE.Vector3();
+      const monsterCheckPos = new THREE.Vector3();
+
+      function pickFarCell(fromX, fromZ, minDist) {
+        const candidates = walkableCells.filter(c => {
+          const d = Math.hypot(c.x - fromX, c.z - fromZ);
+          return d >= minDist;
+        });
+        const list = candidates.length > 0 ? candidates : walkableCells;
+        return list[Math.floor(Math.random() * list.length)];
+      }
+
+      function spawnStar() {
+        const pg = worldToGrid(playerPos.x, playerPos.z);
+        const chosen = pickFarCell(pg.x, pg.z, 5);
+        starGrid = { x: chosen.x, z: chosen.z };
+        const w = gridToWorld(chosen.x, chosen.z);
+        starGroup.position.set(w.x, 1.45, w.z);
+      }
+
+      function resetGame() {
+        score = 0;
+        stamina = 100;
+        scoreEl.textContent = '0';
+        pitch = 0;
+        yaw = 0;
+        isMonsterSeen = false;
+        monsterTargetCell = null;
+        bobTimer = 0;
+        stepTimer = 0;
+        scrapeTimer = 0;
+        heartbeatTimer = 0;
+
+        generateMaze();
+        buildMazeGeometry();
+
+        // Spawn player at cell (1,1)
+        const pStart = gridToWorld(1, 1);
+        playerPos.set(pStart.x, PLAYER_HEIGHT, pStart.z);
+        camera.position.copy(playerPos);
+
+        // Spawn monster far from player
+        const mCell = pickFarCell(1, 1, 9);
+        const mStart = gridToWorld(mCell.x, mCell.z);
+        monsterPos.set(mStart.x, 0, mStart.z);
+        monsterGroup.position.copy(monsterPos);
+
+        spawnStar();
+
+        dangerOverlayEl.style.opacity = '0';
+        freezeFlashEl.style.opacity = '0';
+      }
+
+      // ============================================================
+      // CONTROLS (Pointer Lock + Keyboard fallback)
+      // ============================================================
+      document.addEventListener('keydown', (e) => {
+        keys[e.code] = true;
+      });
+      document.addEventListener('keyup', (e) => {
+        keys[e.code] = false;
+      });
+
+      document.addEventListener('mousemove', (e) => {
+        if (gameState !== 'playing') return;
+        if (document.pointerLockElement === canvas) {
+          const sens = 0.0022;
+          yaw -= e.movementX * sens;
+          pitch -= e.movementY * sens;
+          pitch = Math.max(-Math.PI / 2.6, Math.min(Math.PI / 2.6, pitch));
+        }
+      });
+
+      canvas.addEventListener('click', () => {
+        if (gameState === 'playing' && document.pointerLockElement !== canvas) {
+          canvas.requestPointerLock?.();
+        }
+      });
+
+      startBtn.addEventListener('click', () => {
+        initAudio();
+        resetGame();
+        gameState = 'playing';
+        startScreen.classList.add('hidden');
+        gameoverScreen.classList.add('hidden');
+        hud.classList.remove('hidden');
+        canvas.requestPointerLock?.();
+      });
+
+      restartBtn.addEventListener('click', () => {
+        initAudio();
+        resetGame();
+        gameState = 'playing';
+        gameoverScreen.classList.add('hidden');
+        hud.classList.remove('hidden');
+        canvas.requestPointerLock?.();
+      });
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // ============================================================
+      // COLLISION HELPERS
+      // ============================================================
+      function canMoveTo(wx, wz) {
+        const offsets = [
+          [PLAYER_RADIUS, PLAYER_RADIUS],
+          [-PLAYER_RADIUS, PLAYER_RADIUS],
+          [PLAYER_RADIUS, -PLAYER_RADIUS],
+          [-PLAYER_RADIUS, -PLAYER_RADIUS]
+        ];
+        for (const [ox, oz] of offsets) {
+          const g = worldToGrid(wx + ox, wz + oz);
+          if (isWallAtGrid(g.x, g.z)) return false;
+        }
+        return true;
+      }
+
+      // ============================================================
+      // LINE-OF-SIGHT CHECK FOR MONSTER
+      // ============================================================
+      function checkMonsterVisible() {
+        camera.getWorldDirection(camDir);
+        monsterCheckPos.set(monsterPos.x, 1.85, monsterPos.z);
+        toMonster.subVectors(monsterCheckPos, camera.position);
+        const dist = toMonster.length();
+        toMonster.normalize();
+
+        // Is monster within horizontal/vertical FOV cone?
+        const dot = camDir.dot(toMonster);
+        if (dot < 0.42) return false;
+
+        // Raycast against maze walls to confirm clear line of sight
+        raycaster.set(camera.position, toMonster);
+        raycaster.far = dist;
+        const hits = raycaster.intersectObjects(wallMeshes, false);
+        if (hits.length > 0 && hits[0].distance < dist - 0.35) {
+          return false;
+        }
+        return true;
+      }
+
+      // ============================================================
+      // MINIMAP RENDERING (NO MONSTER SHOWN)
+      // ============================================================
+      function renderMinimap(time) {
+        const size = minimapCanvas.width;
+        const cellPx = size / GRID_SIZE;
+
+        minimapCtx.fillStyle = '#09090b';
+        minimapCtx.fillRect(0, 0, size, size);
+
+        // Walls & Floors
+        for (let z = 0; z < GRID_SIZE; z++) {
+          for (let x = 0; x < GRID_SIZE; x++) {
+            if (grid[z][x] === 1) {
+              minimapCtx.fillStyle = '#27272a';
+              minimapCtx.fillRect(x * cellPx, z * cellPx, cellPx + 0.5, cellPx + 0.5);
+            } else {
+              minimapCtx.fillStyle = '#111115';
+              minimapCtx.fillRect(x * cellPx, z * cellPx, cellPx + 0.5, cellPx + 0.5);
+            }
+          }
+        }
+
+        // Pulsing Star
+        const pulse = 0.75 + Math.sin(time * 6) * 0.25;
+        const sx = (starGrid.x + 0.5) * cellPx;
+        const sz = (starGrid.z + 0.5) * cellPx;
+        minimapCtx.save();
+        minimapCtx.fillStyle = `rgba(251, 191, 36, ${0.3 * pulse})`;
+        minimapCtx.beginPath();
+        minimapCtx.arc(sx, sz, cellPx * 0.65 * pulse, 0, Math.PI * 2);
+        minimapCtx.fill();
+
+        minimapCtx.fillStyle = '#fbbf24';
+        minimapCtx.beginPath();
+        minimapCtx.arc(sx, sz, cellPx * 0.28, 0, Math.PI * 2);
+        minimapCtx.fill();
+        minimapCtx.restore();
+
+        // Player position & facing cone
+        const px = (playerPos.x / CELL_SIZE + GRID_SIZE / 2) * cellPx;
+        const pz = (playerPos.z / CELL_SIZE + GRID_SIZE / 2) * cellPx;
+        const angle = Math.atan2(-Math.cos(yaw), -Math.sin(yaw));
+
+        // FOV cone
+        minimapCtx.save();
+        minimapCtx.translate(px, pz);
+        minimapCtx.rotate(angle);
+        minimapCtx.fillStyle = 'rgba(52, 211, 153, 0.22)';
+        minimapCtx.beginPath();
+        minimapCtx.moveTo(0, 0);
+        minimapCtx.arc(0, 0, cellPx * 2.1, -0.5, 0.5);
+        minimapCtx.closePath();
+        minimapCtx.fill();
+        minimapCtx.restore();
+
+        // Player dot
+        minimapCtx.fillStyle = '#34d399';
+        minimapCtx.beginPath();
+        minimapCtx.arc(px, pz, cellPx * 0.3, 0, Math.PI * 2);
+        minimapCtx.fill();
+      }
+
+      // ============================================================
+      // MAIN LOOP
+      // ============================================================
+      let lastTime = performance.now();
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min(0.05, (now - lastTime) / 1000);
+        lastTime = now;
+        const timeSec = now * 0.001;
+
+        if (gameState === 'playing') {
+          // Keyboard turning fallback (Q / E)
+          if (keys['KeyQ']) yaw += TURN_SPEED_KEYS * dt;
+          if (keys['KeyE']) yaw -= TURN_SPEED_KEYS * dt;
+
+          // Update camera rotation
+          const euler = new THREE.Euler(pitch, yaw, 0, 'YXZ');
+          camera.quaternion.setFromEuler(euler);
+
+          // Movement input
+          let moveForward = 0;
+          let moveRight = 0;
+          if (keys['KeyW'] || keys['ArrowUp']) moveForward += 1;
+          if (keys['KeyS'] || keys['ArrowDown']) moveForward -= 1;
+          if (keys['KeyD'] || keys['ArrowRight']) moveRight += 1;
+          if (keys['KeyA'] || keys['ArrowLeft']) moveRight -= 1;
+
+          const isMoving = moveForward !== 0 || moveRight !== 0;
+          const wantsSprint = (keys['ShiftLeft'] || keys['ShiftRight']) && isMoving && stamina > 5;
+          const speed = wantsSprint ? SPRINT_SPEED : WALK_SPEED;
+
+          if (wantsSprint) {
+            stamina = Math.max(0, stamina - 34 * dt);
+          } else {
+            stamina = Math.min(100, stamina + 18 * dt);
+          }
+          staminaBarEl.style.width = `${stamina}%`;
+
+          if (isMoving) {
+            const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+            const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+            const moveVec = new THREE.Vector3()
+              .addScaledVector(forward, moveForward)
+              .addScaledVector(right, moveRight)
+              .normalize()
+              .multiplyScalar(speed * dt);
+
+            const nextX = playerPos.x + moveVec.x;
+            const nextZ = playerPos.z + moveVec.z;
+            if (canMoveTo(nextX, playerPos.z)) playerPos.x = nextX;
+            if (canMoveTo(playerPos.x, nextZ)) playerPos.z = nextZ;
+
+            bobTimer += dt * (wantsSprint ? 13 : 9);
+            stepTimer -= dt;
+            if (stepTimer <= 0) {
+              playFootstep(wantsSprint);
+              stepTimer = wantsSprint ? 0.31 : 0.46;
+            }
+          } else {
+            bobTimer = 0;
+          }
+
+          camera.position.set(
+            playerPos.x,
+            PLAYER_HEIGHT + Math.sin(bobTimer) * 0.055,
+            playerPos.z
+          );
+
+          // Animate star
+          starGroup.rotation.y += dt * 1.9;
+          starGroup.position.y = 1.45 + Math.sin(timeSec * 3.2) * 0.16;
+
+          // Collect star check
+          const distToStar = Math.hypot(
+            playerPos.x - starGroup.position.x,
+            playerPos.z - starGroup.position.z
+          );
+          if (distToStar < 1.35) {
+            score += 1;
+            scoreEl.textContent = String(score);
+            playStarCollect();
+            spawnStar();
+          }
+
+          // Monster visibility & Weeping-Angel logic
+          isMonsterSeen = checkMonsterVisible();
+          const distToMonster = Math.hypot(
+            playerPos.x - monsterPos.x,
+            playerPos.z - monsterPos.z
+          );
+
+          // HUD feedback for visibility
+          if (isMonsterSeen) {
+            eyeStatusEl.className = 'bg-red-950/80 backdrop-blur-md border border-red-500/70 rounded-xl px-3.5 py-2 flex items-center gap-2.5 shadow-[0_0_18px_rgba(239,68,68,0.45)]';
+            eyeIconEl.className = 'w-5 h-5 text-red-400 eye-active';
+            eyeLabelEl.className = 'text-xs font-bold uppercase tracking-widest text-red-300';
+            eyeLabelEl.textContent = 'FROZEN';
+            crosshairEl.classList.add('locked-eye');
+            freezeFlashEl.style.opacity = '0.6';
+            if (freezeGain && audioCtx) {
+              freezeGain.gain.setTargetAtTime(0.055, audioCtx.currentTime, 0.08);
+            }
+          } else {
+            eyeStatusEl.className = 'bg-black/60 backdrop-blur-md border border-white/15 rounded-xl px-3.5 py-2 flex items-center gap-2.5';
+            eyeIconEl.className = 'w-5 h-5 text-zinc-400';
+            eyeLabelEl.className = 'text-xs font-semibold uppercase tracking-widest text-zinc-300';
+            eyeLabelEl.textContent = 'Unseen';
+            crosshairEl.classList.remove('locked-eye');
+            freezeFlashEl.style.opacity = '0';
+            if (freezeGain && audioCtx) {
+              freezeGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.08);
+            }
+
+            // Move monster via BFS pathfinding
+            const monsterSpeed = 2.65 + score * 0.16;
+            if (now - lastPathTime > 260 || !monsterTargetCell) {
+              const mg = worldToGrid(monsterPos.x, monsterPos.z);
+              const pg = worldToGrid(playerPos.x, playerPos.z);
+              monsterTargetCell = findNextCellBFS(mg.x, mg.z, pg.x, pg.z);
+              lastPathTime = now;
+            }
+
+            if (monsterTargetCell) {
+              const targetWorld = gridToWorld(monsterTargetCell.x, monsterTargetCell.z);
+              const dx = targetWorld.x - monsterPos.x;
+              const dz = targetWorld.z - monsterPos.z;
+              const d = Math.hypot(dx, dz);
+              if (d > 0.05) {
+                const step = Math.min(d, monsterSpeed * dt);
+                monsterPos.x += (dx / d) * step;
+                monsterPos.z += (dz / d) * step;
+              }
+            }
+
+            // Face player smoothly while unseen
+            monsterGroup.position.copy(monsterPos);
+            monsterGroup.lookAt(playerPos.x, 0, playerPos.z);
+
+            // Stone scraping audio
+            scrapeTimer -= dt;
+            if (scrapeTimer <= 0) {
+              playStoneScrape(distToMonster);
+              scrapeTimer = Math.max(0.35, 0.85 - score * 0.02);
+            }
+          }
+
+          // Danger vignette + Heartbeat when monster is close
+          const danger = Math.max(0, Math.min(1, 1 - distToMonster / 14));
+          dangerOverlayEl.style.opacity = String(danger * 0.85);
+          if (danger > 0.2) {
+            heartbeatTimer -= dt;
+            if (heartbeatTimer <= 0) {
+              playHeartbeat(danger);
+              heartbeatTimer = 1.15 - danger * 0.65;
+            }
+          }
+
+          // Caught / Game Over
+          if (distToMonster < 1.18) {
+            gameState = 'gameover';
+            document.exitPointerLock?.();
+            playJumpscare();
+            if (freezeGain && audioCtx) freezeGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
+            finalScoreEl.textContent = String(score);
+            hud.classList.add('hidden');
+            gameoverScreen.classList.remove('hidden');
+
+            // Snap monster right in front of face
+            const front = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+            monsterGroup.position.set(
+              playerPos.x + front.x * 1.1,
+              -0.4,
+              playerPos.z + front.z * 1.1
+            );
+            monsterGroup.lookAt(playerPos.x, 1.5, playerPos.z);
+          }
+
+          renderMinimap(timeSec);
+        } else if (gameState === 'start') {
+          // Subtle idle camera drift on start screen
+          starGroup.rotation.y += dt * 1.2;
+        }
+
+        renderer.render(scene, camera);
+      }
+
+      // Initialize once so background isn't blank
+      resetGame();
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>
